@@ -2,26 +2,26 @@ PODS:
   - camera_macos (0.0.1):
     - FlutterMacOS
   - FlutterMacOS (1.0.0)
-  - onnxruntime (0.0.1):
+  - onnxruntime_v2 (0.0.1):
     - FlutterMacOS
 
 DEPENDENCIES:
   - camera_macos (from `Flutter/ephemeral/.symlinks/plugins/camera_macos/macos`)
   - FlutterMacOS (from `Flutter/ephemeral`)
-  - onnxruntime (from `Flutter/ephemeral/.symlinks/plugins/onnxruntime/macos`)
+  - onnxruntime_v2 (from `Flutter/ephemeral/.symlinks/plugins/onnxruntime_v2/macos`)
 
 EXTERNAL SOURCES:
   camera_macos:
     :path: Flutter/ephemeral/.symlinks/plugins/camera_macos/macos
   FlutterMacOS:
     :path: Flutter/ephemeral
-  onnxruntime:
-    :path: Flutter/ephemeral/.symlinks/plugins/onnxruntime/macos
+  onnxruntime_v2:
+    :path: Flutter/ephemeral/.symlinks/plugins/onnxruntime_v2/macos
 
 SPEC CHECKSUMS:
   camera_macos: 9fd766915a6c236c8b3fd902f7ccd215636cd07a
   FlutterMacOS: d0db08ddef1a9af05a5ec4b724367152bb0500b1
-  onnxruntime: 07de55f2042e50ef3769768feb45eb69552cff05
+  onnxruntime_v2: 71bdf3f44d1fb6a55468279f8029ffbafceb17ac
 
 PODFILE CHECKSUM: 54d867c82ac51cbd61b565781b9fada492027009
 
