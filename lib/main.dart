@@ -35,6 +35,9 @@ class _MyHomePageState extends State<MyHomePage> {
   final GlobalKey cameraKey = GlobalKey();
   late CameraMacOSController macOSController;
 
+  // 1. ADD THIS LINE
+  final RectSmoother _smoother = RectSmoother();
+
   List<Rect> faces = [];
   bool _isProcessing = false;
 
@@ -66,7 +69,7 @@ class _MyHomePageState extends State<MyHomePage> {
     try {
       final rawAssetFile = await rootBundle.load(assetFileName);
       final bytes = rawAssetFile.buffer.asUint8List();
-      session = await OrtSession.fromBuffer(bytes, sessionOptions);
+      session = OrtSession.fromBuffer(bytes, sessionOptions);
       setState(() => _isModelLoaded = true);
       print("Model loaded. Anchors: ${_anchors.length}");
     } catch (e) {
@@ -116,7 +119,7 @@ class _MyHomePageState extends State<MyHomePage> {
         // srcBytes[srcIndex]     = Blue
         // srcBytes[srcIndex + 1] = Green
         // srcBytes[srcIndex + 2] = Red
-        
+
         final int b = srcBytes[srcIndex];
         final int g = srcBytes[srcIndex + 1];
         final int r = srcBytes[srcIndex + 2];
@@ -142,7 +145,10 @@ class _MyHomePageState extends State<MyHomePage> {
 
       // 2. Inference
       final shape = [1, 3, 240, 320]; // NCHW
-      final tensor = OrtValueTensor.createTensorWithDataList(inputFloats, shape);
+      final tensor = OrtValueTensor.createTensorWithDataList(
+        inputFloats,
+        shape,
+      );
       final runOptions = OrtRunOptions();
 
       final outputs = await session.runAsync(runOptions, {"input": tensor});
@@ -162,14 +168,31 @@ class _MyHomePageState extends State<MyHomePage> {
 
         // 3. Post Process
         final detected = UltraFacePostProcessor.process(
-          rawScores, 
-          rawBoxes, 
+          rawScores,
+          rawBoxes,
           _anchors,
-          scoreThreshold: 0.7
+          scoreThreshold: 0.7,
         );
+        // 2. APPLY SMOOTHING LOGIC HERE
+        List<Rect> smoothedFaces = [];
+        if (detected.isNotEmpty) {
+          // For this example, we smooth the primary face (the first one)
+          // Ideally, you'd match faces by ID, but for single-user apps, this works great.
+          final smoothed = _smoother.process(detected.first);
+          smoothedFaces.add(smoothed);
+
+          // If you have multiple faces, you just add the rest unsmoothed
+          // or create a List<RectSmoother> to track them.
+          if (detected.length > 1) {
+            smoothedFaces.addAll(detected.sublist(1));
+          }
+        } else {
+          // No face seen? Reset smoother so next time face appears it snaps instantly
+          _smoother.reset();
+        }
 
         if (mounted) {
-          setState(() => faces = detected);
+          setState(() => faces = smoothedFaces); // Update with SMOOTHED faces
         }
 
         for (var e in outputs) {
@@ -196,16 +219,18 @@ class _MyHomePageState extends State<MyHomePage> {
               setState(() => macOSController = controller);
               macOSController.startImageStream((CameraImageData? imageData) {
                 if (imageData != null) {
-                _processCameraFrame(imageData);
+                  Stopwatch stopwatch = Stopwatch()..start();
+                  _processCameraFrame(imageData);
+                  stopwatch.stop();
+                  print(
+                    'Frame processed in ${stopwatch.elapsedMilliseconds} ms',
+                  );
                 }
               });
             },
           ),
           if (faces.isNotEmpty)
-            CustomPaint(
-              size: Size.infinite,
-              painter: FacePainter(faces),
-            ),
+            CustomPaint(size: Size.infinite, painter: FacePainter(faces)),
         ],
       ),
     );
@@ -253,7 +278,7 @@ class AnchorGenerator {
       [10.0, 16.0, 24.0],
       [32.0, 48.0],
       [64.0, 96.0],
-      [128.0, 176.0, 256.0]
+      [128.0, 176.0, 256.0],
     ];
 
     for (int i = 0; i < strides.length; i++) {
@@ -278,11 +303,12 @@ class AnchorGenerator {
 
 class UltraFacePostProcessor {
   static List<Rect> process(
-    List scores, 
-    List boxes, 
-    List<List<double>> anchors, 
-    {double scoreThreshold = 0.7, double iouThreshold = 0.3}
-  ) {
+    List scores,
+    List boxes,
+    List<List<double>> anchors, {
+    double scoreThreshold = 0.7,
+    double iouThreshold = 0.3,
+  }) {
     List<Rect> candidates = [];
     List<double> candidateScores = [];
 
@@ -299,12 +325,14 @@ class UltraFacePostProcessor {
         double w = math.exp(box[2] * 0.2) * anchor[2];
         double h = math.exp(box[3] * 0.2) * anchor[3];
 
-        candidates.add(Rect.fromLTRB(
-          (cx - w / 2).clamp(0.0, 1.0),
-          (cy - h / 2).clamp(0.0, 1.0),
-          (cx + w / 2).clamp(0.0, 1.0),
-          (cy + h / 2).clamp(0.0, 1.0)
-        ));
+        candidates.add(
+          Rect.fromLTRB(
+            (cx - w / 2).clamp(0.0, 1.0),
+            (cy - h / 2).clamp(0.0, 1.0),
+            (cx + w / 2).clamp(0.0, 1.0),
+            (cy + h / 2).clamp(0.0, 1.0),
+          ),
+        );
         candidateScores.add(faceScore);
       }
     }
@@ -312,7 +340,11 @@ class UltraFacePostProcessor {
     return _nms(candidates, candidateScores, iouThreshold);
   }
 
-  static List<Rect> _nms(List<Rect> boxes, List<double> scores, double iouThreshold) {
+  static List<Rect> _nms(
+    List<Rect> boxes,
+    List<double> scores,
+    double iouThreshold,
+  ) {
     List<int> indices = List.generate(boxes.length, (i) => i);
     indices.sort((a, b) => scores[b].compareTo(scores[a]));
 
@@ -333,7 +365,88 @@ class UltraFacePostProcessor {
   static double _calculateIoU(Rect a, Rect b) {
     final intersect = a.intersect(b);
     if (intersect.width <= 0 || intersect.height <= 0) return 0.0;
-    final unionArea = (a.width * a.height) + (b.width * b.height) - (intersect.width * intersect.height);
+    final unionArea =
+        (a.width * a.height) +
+        (b.width * b.height) -
+        (intersect.width * intersect.height);
     return (intersect.width * intersect.height) / unionArea;
+  }
+}
+
+/// A simple 1D Kalman filter implementation.
+///
+/// [R] - Measurement Noise. Higher = smoother but slower (more lag).
+/// [Q] - Process Noise. Higher = more responsive to fast movements but more jittery.
+class SimpleKalmanFilter {
+  SimpleKalmanFilter({this.q = 0.0001, this.r = 0.01});
+
+  final double q; // Process noise covariance
+  final double r; // Measurement noise covariance
+
+  double _x = 0.0; // Value estimate
+  double _p = 1.0; // Estimation error covariance
+  double _k = 0.0; // Kalman gain
+
+  /// Initialize the filter with a starting value
+  void setState(double value) {
+    _x = value;
+    _p = 1.0;
+  }
+
+  /// Update the filter with a new measurement
+  double process(double measurement) {
+    // 1. Prediction update
+    _p = _p + q;
+
+    // 2. Measurement update
+    _k = _p / (_p + r);
+    _x = _x + _k * (measurement - _x);
+    _p = (1 - _k) * _p;
+
+    return _x;
+  }
+}
+
+/// A wrapper that applies Kalman filtering to all 4 sides of a Rect
+class RectSmoother {
+  // We use 4 filters, one for each coordinate: Left, Top, Right, Bottom
+  final SimpleKalmanFilter _fLeft = SimpleKalmanFilter(r: 0.1, q: 0.005);
+  final SimpleKalmanFilter _fTop = SimpleKalmanFilter(r: 0.1, q: 0.005);
+  final SimpleKalmanFilter _fRight = SimpleKalmanFilter(r: 0.1, q: 0.005);
+  final SimpleKalmanFilter _fBottom = SimpleKalmanFilter(r: 0.1, q: 0.005);
+
+  bool _isInitialized = false;
+
+  Rect process(Rect detection) {
+    // If the new box is WAY too far from the old one, it's likely a different face
+    // or a jump cut. Reset the filter to snap instantly.
+    if (_isInitialized) {
+      double diff =
+          (detection.left - _fLeft._x).abs() + (detection.top - _fTop._x).abs();
+      // Threshold: if box moved more than 30% of screen instantly, reset.
+      if (diff > 0.3) {
+        _isInitialized = false;
+      }
+    }
+
+    if (!_isInitialized) {
+      _fLeft.setState(detection.left);
+      _fTop.setState(detection.top);
+      _fRight.setState(detection.right);
+      _fBottom.setState(detection.bottom);
+      _isInitialized = true;
+      return detection;
+    }
+
+    return Rect.fromLTRB(
+      _fLeft.process(detection.left),
+      _fTop.process(detection.top),
+      _fRight.process(detection.right),
+      _fBottom.process(detection.bottom),
+    );
+  }
+
+  void reset() {
+    _isInitialized = false;
   }
 }
