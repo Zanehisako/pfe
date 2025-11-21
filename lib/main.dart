@@ -303,12 +303,14 @@ class AnchorGenerator {
 
 class UltraFacePostProcessor {
   static List<Rect> process(
-    List scores,
-    List boxes,
-    List<List<double>> anchors, {
-    double scoreThreshold = 0.7,
-    double iouThreshold = 0.3,
-  }) {
+    List scores, 
+    List boxes, 
+    List<List<double>> anchors, 
+    {
+      double scoreThreshold = 0.7, 
+      double iouThreshold = 0.15, // Lowered from 0.3 to 0.15 (Stricter)
+    }
+  ) {
     List<Rect> candidates = [];
     List<double> candidateScores = [];
 
@@ -325,14 +327,12 @@ class UltraFacePostProcessor {
         double w = math.exp(box[2] * 0.2) * anchor[2];
         double h = math.exp(box[3] * 0.2) * anchor[3];
 
-        candidates.add(
-          Rect.fromLTRB(
-            (cx - w / 2).clamp(0.0, 1.0),
-            (cy - h / 2).clamp(0.0, 1.0),
-            (cx + w / 2).clamp(0.0, 1.0),
-            (cy + h / 2).clamp(0.0, 1.0),
-          ),
-        );
+        candidates.add(Rect.fromLTRB(
+          (cx - w / 2).clamp(0.0, 1.0),
+          (cy - h / 2).clamp(0.0, 1.0),
+          (cx + w / 2).clamp(0.0, 1.0),
+          (cy + h / 2).clamp(0.0, 1.0)
+        ));
         candidateScores.add(faceScore);
       }
     }
@@ -340,12 +340,9 @@ class UltraFacePostProcessor {
     return _nms(candidates, candidateScores, iouThreshold);
   }
 
-  static List<Rect> _nms(
-    List<Rect> boxes,
-    List<double> scores,
-    double iouThreshold,
-  ) {
+  static List<Rect> _nms(List<Rect> boxes, List<double> scores, double iouThreshold) {
     List<int> indices = List.generate(boxes.length, (i) => i);
+    // Sort by score descending (Highest confidence first)
     indices.sort((a, b) => scores[b].compareTo(scores[a]));
 
     List<Rect> results = [];
@@ -356,20 +353,32 @@ class UltraFacePostProcessor {
 
       indices.removeWhere((index) {
         Rect boxB = boxes[index];
-        return _calculateIoU(boxA, boxB) > iouThreshold;
+        
+        // 1. Calculate Intersection Area
+        Rect intersect = boxA.intersect(boxB);
+        if (intersect.width <= 0 || intersect.height <= 0) return false;
+
+        double intersectArea = intersect.width * intersect.height;
+        double areaA = boxA.width * boxA.height;
+        double areaB = boxB.width * boxB.height;
+        double unionArea = areaA + areaB - intersectArea;
+
+        // 2. Standard IoU Check (Intersection over Union)
+        double iou = intersectArea / unionArea;
+        if (iou > iouThreshold) return true;
+
+        // 3. NEW: Containment Check (Intersection over Smaller Area)
+        // This fixes "Box inside Box" issues where IoU is low because one box is huge.
+        // If > 80% of the smaller box is covered by the larger box, remove it.
+        double smallerArea = math.min(areaA, areaB);
+        if (smallerArea > 0 && (intersectArea / smallerArea) > 0.85) {
+          return true; 
+        }
+
+        return false;
       });
     }
     return results;
-  }
-
-  static double _calculateIoU(Rect a, Rect b) {
-    final intersect = a.intersect(b);
-    if (intersect.width <= 0 || intersect.height <= 0) return 0.0;
-    final unionArea =
-        (a.width * a.height) +
-        (b.width * b.height) -
-        (intersect.width * intersect.height);
-    return (intersect.width * intersect.height) / unionArea;
   }
 }
 
